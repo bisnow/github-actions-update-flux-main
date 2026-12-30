@@ -81,6 +81,16 @@ If your branch keeps a placeholder tag, don't push the real tag to `flux-main` i
 
 Every `tag:` line in the manifest is set, as `github-actions-update-image-tag-k8s` does with `update-pattern: tag`. The action fails without pushing if only one of the two inputs is set, the tag isn't valid, the manifest is missing, or it has no `tag:` line.
 
+### Keeping non-prod as it is on prod deploys
+
+Non-prod deploys always keep `.k8s/prod` from `flux-main`. Prod deploys push your branch's `.k8s/non-prod` by default, which resets non-prod to the image tag on your branch. To keep what non-prod is running, pass:
+
+```yaml
+          preserve-path: ${{ env.DEPLOY_ENVIRONMENT == 'prod' && '.k8s/non-prod' || '' }}
+```
+
+Changes to `.k8s/non-prod` on your branch then reach `flux-main` with the next non-prod deploy.
+
 ## Inputs
 
 | Input | Description | Required | Default |
@@ -92,6 +102,7 @@ Every `tag:` line in the manifest is set, as `github-actions-update-image-tag-k8
 | `environment` | Deployment environment (`prod` or non-prod). Non-prod environments preserve `.k8s/prod/` from the existing `flux-main`. | No | `''` |
 | `image-tag` | Image tag to set in `manifest-path` before pushing. Requires `manifest-path`. | No | `''` |
 | `manifest-path` | Manifest whose `tag:` lines are set to `image-tag`. Requires `image-tag`. | No | `''` |
+| `preserve-path` | Directory to keep exactly as it is on `flux-main`. | No | `''` |
 
 ## Important Notes
 

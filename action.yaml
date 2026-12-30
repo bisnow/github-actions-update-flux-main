@@ -26,6 +26,10 @@ inputs:
     description: 'Manifest whose `tag:` lines are set to image-tag before pushing (e.g. .k8s/prod/app-helm-release.yaml). Requires image-tag.'
     required: false
     default: ''
+  preserve-path:
+    description: 'Directory to keep exactly as it is on flux-main, e.g. .k8s/non-prod on prod deploys, so they do not reset the non-prod image tag.'
+    required: false
+    default: ''
 
 runs:
   using: 'composite'
@@ -89,6 +93,44 @@ runs:
               exit 1
             }
           fi
+        fi
+
+    # Runs before the tag is set, so image-tag still applies to this deploy's
+    # own manifest. Only "no such branch" (ls-remote exit 2) counts as a missing
+    # flux-main; any other failure stops the action before anything is pushed.
+    - name: Preserve path from flux-main
+      id: preserve_path
+      if: env.run_flux == 'true' && inputs.preserve-path != ''
+      shell: bash
+      env:
+        PRESERVE_PATH: ${{ inputs.preserve-path }}
+      run: |
+        path="${PRESERVE_PATH%/}"
+        rc=0
+        git ls-remote --exit-code origin refs/heads/flux-main > /dev/null || rc=$?
+        if [ "$rc" -eq 2 ]; then
+          echo "flux-main does not exist yet; using this branch's $path."
+          exit 0
+        elif [ "$rc" -ne 0 ]; then
+          echo "::error::Could not read flux-main (git ls-remote exit $rc). flux-main will not be updated."
+          exit 1
+        fi
+        git fetch origin +refs/heads/flux-main:refs/remotes/origin/flux-main
+
+        if [ "$(git cat-file -t "origin/flux-main:$path" 2>/dev/null)" = "tree" ]; then
+          # Replace the directory, so files only on this branch are dropped too.
+          git rm -r -q --ignore-unmatch -- "$path"
+          git checkout origin/flux-main -- "$path"
+        elif [ -d "$path" ]; then
+          echo "flux-main has no $path yet; using this branch's copy."
+        else
+          echo "::error::Directory '$path' is on neither flux-main nor this branch. flux-main will not be updated."
+          exit 1
+        fi
+        if ! git diff --cached --quiet; then
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git commit -m "chore: preserve $path from flux-main [skip ci]"
         fi
 
     # Flux fetches as soon as flux-main moves, so a tag pushed afterwards is too
