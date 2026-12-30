@@ -125,31 +125,25 @@ runs:
         fi
 
     # Runs before the tag is set, so image-tag still applies to this deploy's
-    # own manifest. Only "no such branch" (ls-remote exit 2) counts as a missing
-    # flux-main; any other failure stops the action before anything is pushed.
+    # own manifest. Uses the commit recorded above, the one the push is leased to.
     - name: Preserve path from flux-main
       id: preserve_path
       if: env.run_flux == 'true' && inputs.preserve-path != ''
       shell: bash
       env:
         PRESERVE_PATH: ${{ inputs.preserve-path }}
+        FLUX_SHA: ${{ steps.flux_main.outputs.sha }}
       run: |
         path="${PRESERVE_PATH%/}"
-        rc=0
-        git ls-remote --exit-code origin refs/heads/flux-main > /dev/null || rc=$?
-        if [ "$rc" -eq 2 ]; then
+        if [ -z "$FLUX_SHA" ]; then
           echo "flux-main does not exist yet; using this branch's $path."
           exit 0
-        elif [ "$rc" -ne 0 ]; then
-          echo "::error::Could not read flux-main (git ls-remote exit $rc). flux-main will not be updated."
-          exit 1
         fi
-        git fetch origin +refs/heads/flux-main:refs/remotes/origin/flux-main
 
-        if [ "$(git cat-file -t "origin/flux-main:$path" 2>/dev/null)" = "tree" ]; then
+        if [ "$(git cat-file -t "$FLUX_SHA:$path" 2>/dev/null)" = "tree" ]; then
           # Replace the directory, so files only on this branch are dropped too.
           git rm -r -q --ignore-unmatch -- "$path"
-          git checkout origin/flux-main -- "$path"
+          git checkout "$FLUX_SHA" -- "$path"
         elif [ -d "$path" ]; then
           echo "flux-main has no $path yet; using this branch's copy."
         else
