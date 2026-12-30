@@ -18,6 +18,14 @@ inputs:
     description: 'Deployment environment (e.g. prod, non-prod). Non-prod environments will preserve .k8s/prod from flux-main.'
     required: false
     default: ''
+  image-tag:
+    description: 'Image tag to set in manifest-path before pushing, so flux-main moves once, already holding the right tag. Requires manifest-path.'
+    required: false
+    default: ''
+  manifest-path:
+    description: 'Manifest whose `tag:` lines are set to image-tag before pushing (e.g. .k8s/prod/app-helm-release.yaml). Requires image-tag.'
+    required: false
+    default: ''
 
 runs:
   using: 'composite'
@@ -81,6 +89,48 @@ runs:
               exit 1
             }
           fi
+        fi
+
+    # Flux fetches as soon as flux-main moves, so a tag pushed afterwards is too
+    # late: Flux can apply the branch's placeholder tag first. Any failure here
+    # stops the action before flux-main is touched.
+    - name: Set image tag in manifest
+      id: set_tag
+      if: env.run_flux == 'true' && (inputs.image-tag != '' || inputs.manifest-path != '')
+      shell: bash
+      env:
+        IMAGE_TAG: ${{ inputs.image-tag }}
+        MANIFEST_PATH: ${{ inputs.manifest-path }}
+      run: |
+        if [ -z "$IMAGE_TAG" ] || [ -z "$MANIFEST_PATH" ]; then
+          echo "::error::image-tag and manifest-path must be set together (image-tag='$IMAGE_TAG', manifest-path='$MANIFEST_PATH'). flux-main will not be updated."
+          exit 1
+        fi
+        if [[ ! "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+          echo "::error::'$IMAGE_TAG' is not a valid image tag. flux-main will not be updated."
+          exit 1
+        fi
+        if [ ! -f "$MANIFEST_PATH" ]; then
+          echo "::error::Manifest '$MANIFEST_PATH' not found. flux-main will not be updated."
+          exit 1
+        fi
+        if ! grep -Eq '^[[:space:]]*(-[[:space:]]+)?tag:([[:space:]]|$)' "$MANIFEST_PATH"; then
+          echo "::error::No 'tag:' line in '$MANIFEST_PATH'. flux-main will not be updated."
+          exit 1
+        fi
+
+        updated=$(mktemp)
+        sed -E "s|^([[:space:]]*(-[[:space:]]+)?tag:)([[:space:]].*)?$|\1 ${IMAGE_TAG}|" "$MANIFEST_PATH" > "$updated"
+        cat "$updated" > "$MANIFEST_PATH"
+        rm -f "$updated"
+
+        git add -- "$MANIFEST_PATH"
+        if git diff --cached --quiet; then
+          echo "$MANIFEST_PATH already has tag $IMAGE_TAG"
+        else
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git commit -m "chore: update image to $IMAGE_TAG [skip ci]"
         fi
 
     - name: Force-update flux-main to match branch
